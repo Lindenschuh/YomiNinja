@@ -273,6 +273,8 @@ export function getLaunchConfig(): LaunchConfig {
             gpu_compositing: true,
             enable_devtools: true
         };
+        // The data directory doesn't exist yet on a fresh development checkout
+        fs.mkdirSync( USER_DATA_DIR, { recursive: true } );
         fs.writeFileSync(
             filePath,
             JSON.stringify( launchConfig, null, '\t' )

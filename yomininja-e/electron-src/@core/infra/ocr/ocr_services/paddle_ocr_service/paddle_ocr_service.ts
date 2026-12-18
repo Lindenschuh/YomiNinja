@@ -22,6 +22,14 @@ import { getNextPortAvailable } from "../../../util/port_check";
 import { TextLine__Output } from "../../../../../../grpc/rpc/ocr_service/TextLine";
 import { isLinux } from "../../../../../util/environment.util";
 
+// The service prints its address slightly before it accepts connections. Without
+// waitForReady, the first call fails at once, which restarts (and soon disables) the service.
+const waitForReadyMetadata = () => new grpc.Metadata({ waitForReady: true });
+
+// Bounds the wait for a service that never becomes ready (includes the first, slower recognition)
+const CALL_TIMEOUT_MS = 60_000;
+const callOptions = (): grpc.CallOptions => ({ deadline: Date.now() + CALL_TIMEOUT_MS });
+
 export class PaddleOcrService {
     
     public status: OcrAdapterStatus = OcrAdapterStatus.Disabled;
@@ -64,7 +72,7 @@ export class PaddleOcrService {
         this.status = OcrAdapterStatus.Processing;
         // console.time('PaddleOcrService.recognize');        
         const clientResponse = await new Promise< RecognizeDefaultResponse__Output | undefined >(
-            (resolve, reject) => this.ocrServiceClient?.RecognizeBytes( input, ( error, response ) => {
+            (resolve, reject) => this.ocrServiceClient?.RecognizeBytes( input, waitForReadyMetadata(), callOptions(), ( error, response ) => {
                 if (error) {
                     this.restart( () => {} );
                     return reject(error)
@@ -124,7 +132,7 @@ export class PaddleOcrService {
         if ( !ok ) return [];
 
         const clientResponse = await new Promise< DetectResponse__Output | undefined >(
-            (resolve, reject) => this.ocrServiceClient?.Detect( input, ( error, response ) => {
+            (resolve, reject) => this.ocrServiceClient?.Detect( input, waitForReadyMetadata(), callOptions(), ( error, response ) => {
                 if (error) {
                     return reject(error)
                 }
@@ -146,7 +154,7 @@ export class PaddleOcrService {
             return [];
         
         const clientResponse = await new Promise< GetSupportedLanguagesResponse__Output | undefined >(
-            (resolve, reject) => this.ocrServiceClient?.GetSupportedLanguages( {}, ( error, response ) => {
+            (resolve, reject) => this.ocrServiceClient?.GetSupportedLanguages( {}, waitForReadyMetadata(), callOptions(), ( error, response ) => {
                 if (error) {
                     this.restart( () => {} );
                     return reject(error)
@@ -317,7 +325,7 @@ export class PaddleOcrService {
         let clientResponse: UpdateSettingsResponse__Output | undefined;
         try {
             clientResponse = await new Promise< UpdateSettingsResponse__Output | undefined >(
-                (resolve, reject) => this.ocrServiceClient?.UpdatePpOcrSettings( requestInput, ( error, response ) => {
+                (resolve, reject) => this.ocrServiceClient?.UpdatePpOcrSettings( requestInput, waitForReadyMetadata(), callOptions(), ( error, response ) => {
                     if (error) {
                         return reject(error)
                     }
