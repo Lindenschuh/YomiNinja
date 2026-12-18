@@ -86,6 +86,7 @@ Notes:
 - [Google Cloud Vision](https://cloud.google.com/vision/docs)
 - [Google Lens](https://lens.google/intl/pt-BR/#translate)
 - [Manga OCR](https://github.com/kha-white/manga-ocr)
+- [meikiocr](https://github.com/rtr46/meikiocr)
 - [Apple's Vision Framework](https://developer.apple.com/documentation/vision)
 
 ## Building

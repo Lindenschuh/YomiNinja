@@ -29,7 +29,7 @@ import { sleep } from "../../../../../util/sleep.util";
 import fs from "fs";
 import { RecognizeSelectiveRequest } from "../../../../../../grpc/rpc/ocr_service/RecognizeSelectiveRequest";
 
-type OcrEnginesName = 'MangaOCR' | 'AppleVision' | string;
+type OcrEnginesName = 'MangaOCR' | 'MeikiOCR' | 'AppleVision' | string;
 
 export class PyOcrService {
     
