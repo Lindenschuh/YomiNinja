@@ -25,6 +25,12 @@ except ImportError:
     print('MangaOcrService ImportError')
     pass
 
+try:
+    from meiki_ocr_service.meiki_ocr_service import MeikiOcrService
+except ImportError as error:
+    MeikiOcrService = None
+    print(f'MeikiOcrService ImportError: {error}')
+
 if IS_MAC_OS:
     from apple_vision_service.apple_vision_service import AppleVisionService
     from apple_vision_service.apple_vision_kit_service import AppleVisionKitService
@@ -52,6 +58,9 @@ class Service( service_grpc.OCRServiceServicer ):
 
     if 'torch' in sys.modules:
         manga_ocr_service = MangaOcrService()
+
+    # Loads its models on first use
+    meiki_ocr_service = MeikiOcrService() if MeikiOcrService else None
 
     def __init__(self, server, executor: ProcessPoolExecutor = None, keep_alive_timeout_seconds = 60 ):
         self.server = server
@@ -111,6 +120,15 @@ class Service( service_grpc.OCRServiceServicer ):
                         request_id= request.id,
                         boxes= request.boxes,
                         detection_only= request.detection_only,
+                    )
+
+                case 'MeikiOCR':
+                    if not self.meiki_ocr_service:
+                        raise RuntimeError( 'MeikiOCR is unavailable: the "meikiocr" package is not installed' )
+                    response = self.meiki_ocr_service.recognize(
+                        image= image,
+                        request_id= request.id,
+                        boxes= request.boxes,
                     )
 
                 case 'AppleVision':
@@ -195,7 +213,7 @@ class Service( service_grpc.OCRServiceServicer ):
         language_codes: List[ str ] = []
 
         match request.ocr_engine:
-            case 'MangaOCR':
+            case 'MangaOCR' | 'MeikiOCR':
                 language_codes.append( 'ja-JP' )
 
             case 'AppleVision':
