@@ -196,6 +196,13 @@ export class WindowManagerLinuxWayland implements WindowManagerNativeInterface {
     async setForegroundWindow( windowHandle: number ): Promise< void > {
 
         const ownWindow = this.getOwnWindow( windowHandle );
+
+        // Unfocusable windows (the overlay without focus) can't be activated, only shown
+        if ( ownWindow && !ownWindow.isFocusable() ) {
+            if ( !ownWindow.isVisible() ) ownWindow.showInactive();
+            return;
+        }
+
         if ( ownWindow ) {
 
             // Through XWayland the handle is an X11 window id. Activation requests from xdotool
