@@ -145,6 +145,15 @@ export class AppController {
                     browserExtensionsController.addBrowserWindow( this.mainWindow, true );
                     browserExtensionsController.addBrowserWindow( this.overlayWindow, false );
                     await browserExtensionsController.loadExtensions();
+
+                    overlayController.onWindowReplaced( overlayWindow => {
+                        this.overlayWindow = overlayWindow;
+                        ocrRecognitionController.setOverlayWindow( overlayWindow );
+                        profileController.setOverlayWindow( overlayWindow );
+                        dictionariesController.setOverlayWindow( overlayWindow );
+                        ocrTemplatesController.setOverlayWindow( overlayWindow );
+                        browserExtensionsController.addBrowserWindow( overlayWindow, false );
+                    });
                 // }, 500 );
 
                 if ( this.slowInitNotificationTimeout ) {

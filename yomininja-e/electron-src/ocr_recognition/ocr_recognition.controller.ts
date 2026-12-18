@@ -61,7 +61,11 @@ export class OcrRecognitionController {
         
         this.registersIpcHandlers();
     }
-    
+
+    setOverlayWindow( overlayWindow: BrowserWindow ) {
+        this.overlayWindow = overlayWindow;
+    }
+
     private registersIpcHandlers() {
 
         ipcMain.handle( 'ocr_recognition:get_supported_languages',

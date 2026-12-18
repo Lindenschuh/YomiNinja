@@ -112,7 +112,7 @@ export default function AppSettingsOthers() {
                     />
 
                     <FormControlLabel label='Show overlay without stealing focus'
-                        title='Recommended for fullscreen games. On Wayland, the overlay then also stays above fullscreen windows (applies after restarting YomiNinja), but receives no keyboard input'
+                        title='Recommended for fullscreen games. On Wayland, the overlay then also stays above fullscreen windows, but receives no keyboard input'
                         sx={{
                             ...switchFormControlLabelSx,
                         }}

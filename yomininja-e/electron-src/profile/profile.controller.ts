@@ -35,6 +35,10 @@ export class ProfileController {
         this.registerHandlers();
     }
 
+    setOverlayWindow( overlayWindow: BrowserWindow ) {
+        this.overlayWindow = overlayWindow;
+    }
+
     private registerHandlers( ) {
 
         ipcMain.handle( 'profile:get_profile',

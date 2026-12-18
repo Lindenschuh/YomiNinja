@@ -40,6 +40,10 @@ export class OcrTemplatesController {
         this.registersIpcHandlers();
     }
 
+    setOverlayWindow( overlayWindow: BrowserWindow ) {
+        this.overlayWindow = overlayWindow;
+    }
+
     private registersIpcHandlers() {
 
         ipcMain.handle( 'ocr_templates:get_active',
