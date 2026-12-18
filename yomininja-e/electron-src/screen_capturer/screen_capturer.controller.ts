@@ -20,6 +20,10 @@ export class ScreenCapturerController {
             return screenCapturerService.intervalBetweenFrames;
         });
 
+        ipcMain.handle('screen_capturer:stream_ready', ( _, ready: boolean ) => {
+            screenCapturerService.setStreamReady( Boolean( ready ) );
+        });
+
         ipcMain.handle('screen_capturer:get_display_size', ( ): any => {
             const display = screen.getPrimaryDisplay();
             return display.workAreaSize;
@@ -29,6 +33,11 @@ export class ScreenCapturerController {
     screenshot( input: { captureSource: CaptureSource } ): boolean {
         
         const { captureSource } = input ; 
+
+        // No running stream (not created yet, or the user cancelled the screen share dialog):
+        // let the caller take a regular screenshot instead of waiting for a frame that never comes
+        if ( !screenCapturerService.isReady() )
+            return false;
         
         if ( captureSource?.name?.includes('Entire screen') ) {
             const displays = screen.getAllDisplays();

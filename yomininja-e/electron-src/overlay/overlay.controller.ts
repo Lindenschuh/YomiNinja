@@ -1,13 +1,16 @@
-import { BrowserWindow, IpcMainInvokeEvent, MouseInputEvent, app, clipboard, globalShortcut } from "electron";
+import { BrowserWindow, IpcMainInvokeEvent, MouseInputEvent, app, clipboard } from "electron";
+import { globalHotkeys } from "../common/global_hotkeys";
+import { globalInput } from "../common/global_input";
 import { OverlayService } from "./overlay.service";
 import { join } from "path";
 import isDev from 'electron-is-dev';
 import { format } from "url";
 import { PAGES_DIR } from "../util/directories.util";
 import { SettingsPresetJson } from "../@core/domain/settings_preset/settings_preset";
-import { uIOhook } from "uiohook-napi";
 import { windowManager } from "../@core/infra/app_initialization";
 import { getBrowserWindowHandle } from "../util/browserWindow.util";
+import { setX11WindowAboveFullscreen } from "../util/wayland/x11_window_type";
+import { detectCompositor } from "../util/wayland/wayland_compositor";
 import { matchUiohookMouseEventButton } from "../common/mouse_helpers";
 import { ClickThroughMode, ShowWindowOnCopy } from "../@core/domain/settings_preset/settings_preset_overlay";
 import { screen } from 'electron';
@@ -16,7 +19,7 @@ import { CaptureSource } from "../app/types";
 import os from 'os';
 import { ExternalWindow } from "../ocr_recognition/common/types";
 import { WindowProperties } from "../../gyp_modules/window_management/window_manager";
-import { httpServerPort, isWaylandDisplay, isWindows } from "../util/environment.util";
+import { httpServerPort, isNativeWayland, isWaylandDisplay, isWindows } from "../util/environment.util";
 import { appService } from "../app/app.index";
 
 const isMacOS = process.platform === 'darwin';
@@ -41,9 +44,14 @@ export class OverlayController {
 
     private showResults: boolean = false;
 
-    private globalShortcutAccelerators: string[] = [];
 
     private hoveredText: string = '';
+
+    // XWayland: created unfocusable (override-redirect), see createOverlayWindow
+    private overlayIsUnmanaged: boolean = false;
+
+    // KDE (XWayland): whether the overlay is typed as an on-screen display, see keepAboveFullscreenWindows
+    private aboveFullscreenApplied: boolean | undefined;
 
     automaticOverlayBounds: boolean = true;
 
@@ -65,6 +73,13 @@ export class OverlayController {
 
         const settingsJson = (await this.overlayService.getActiveSettingsPreset())
             ?.toJson()
+
+        // Fixed at creation: Electron can't make an existing window unfocusable on Linux
+        this.overlayIsUnmanaged = (
+            isWaylandDisplay &&
+            !isNativeWayland &&
+            Boolean( settingsJson?.overlay.behavior.show_window_without_focus )
+        );
             
         this.createOverlayWindow();
         this.registersIpcHandlers();
@@ -112,6 +127,14 @@ export class OverlayController {
             titleBarOverlay: false,
             title: 'OCR Overlay - YomiNinja'
         };
+
+        if ( this.overlayIsUnmanaged ) {
+            // XWayland: an unfocusable window isn't managed by the compositor (override-redirect).
+            // It stays above everything, fullscreen games included, and clicks can't take focus
+            // away from a game (many minimize when they lose focus). Keyboard input isn't available.
+            windowOptions.focusable = false;
+            console.log('[overlay] Created without focus (Wayland): stays above fullscreen windows');
+        }
 
         if ( isMacOS ) {
             windowOptions = {
@@ -214,6 +237,13 @@ export class OverlayController {
             }
         });
 
+        // Wayland: whether the cursor is followed everywhere (KWin), so hovering can drive click-through
+        ipcMain.handle( 'overlay:get_pointer_tracking', () => globalInput.providesPointerPosition );
+        globalInput.on( 'pointer-tracking-changed', ( value: boolean ) => {
+            if ( !this.overlayWindow?.isDestroyed() )
+                ipcMain.send( this.overlayWindow, 'overlay:pointer_tracking', value );
+        });
+
         ipcMain.handle( 'overlay:hide_browser_window', ( event: IpcMainInvokeEvent, data ) => {
             this.hideBrowserPopupOverlayWindow();
         });
@@ -239,7 +269,7 @@ export class OverlayController {
 
 
         if ( overlayHotkeys.toggle?.includes('Mouse') ) {
-            uIOhook.on( 'mousedown', e => {
+            globalInput.on( 'mousedown', e => {
     
                 if ( !matchUiohookMouseEventButton( e, overlayHotkeys.toggle ) )
                     return;
@@ -249,12 +279,17 @@ export class OverlayController {
         }
         else if ( overlayHotkeys.toggle ) {
             // View overlay and copy text clipboard
-            globalShortcut.register( overlayHotkeys.toggle, this.toggleOverlayHotkeyHandler );
-            this.globalShortcutAccelerators.push( overlayHotkeys.toggle );
+            globalHotkeys.register({
+                owner: 'overlay',
+                name: 'toggle',
+                accelerator: overlayHotkeys.toggle,
+                description: 'Toggle the OCR results',
+                handler: () => this.toggleOverlayHotkeyHandler()
+            });
         }
         
         if ( overlayHotkeys.show?.includes('Mouse') ) {
-            uIOhook.on( 'mousedown', e => {
+            globalInput.on( 'mousedown', e => {
     
                 if ( !matchUiohookMouseEventButton( e, overlayHotkeys.show ) )
                     return;
@@ -264,12 +299,17 @@ export class OverlayController {
         }
         else if ( overlayHotkeys.show ) {
             // View overlay and copy text clipboard
-            globalShortcut.register( overlayHotkeys.show, this.showOverlayHotkeyHandler );
-            this.globalShortcutAccelerators.push( overlayHotkeys.show );
+            globalHotkeys.register({
+                owner: 'overlay',
+                name: 'show',
+                accelerator: overlayHotkeys.show,
+                description: 'Show the OCR results',
+                handler: () => this.showOverlayHotkeyHandler()
+            });
         }
 
         if ( overlayHotkeys.clear?.includes('Mouse') ) {
-            uIOhook.on( 'mousedown', e => {
+            globalInput.on( 'mousedown', e => {
     
                 if ( !matchUiohookMouseEventButton( e, overlayHotkeys.clear ) )
                     return;
@@ -279,12 +319,17 @@ export class OverlayController {
         }
         else if ( overlayHotkeys.clear ) {
             // View overlay and clear
-            globalShortcut.register( overlayHotkeys.clear, this.hideOverlayHotkeyHandler );
-            this.globalShortcutAccelerators.push( overlayHotkeys.clear );
+            globalHotkeys.register({
+                owner: 'overlay',
+                name: 'clear',
+                accelerator: overlayHotkeys.clear,
+                description: 'Hide the OCR results',
+                handler: () => this.hideOverlayHotkeyHandler()
+            });
         }
 
         if ( overlayHotkeys.copy_text?.includes('Mouse') ) {
-            uIOhook.on( 'mousedown', e => {
+            globalInput.on( 'mousedown', e => {
     
                 if ( !matchUiohookMouseEventButton( e, overlayHotkeys.copy_text ) )
                     return;
@@ -294,12 +339,17 @@ export class OverlayController {
         }
         else if ( overlayHotkeys.copy_text ) {
             // View overlay and clear
-            globalShortcut.register( overlayHotkeys.copy_text, this.copyHoveredText );
-            this.globalShortcutAccelerators.push( overlayHotkeys.copy_text );
+            globalHotkeys.register({
+                owner: 'overlay',
+                name: 'copy_text',
+                accelerator: overlayHotkeys.copy_text,
+                description: 'Copy the hovered text',
+                handler: () => this.copyHoveredText()
+            });
         }
 
         if ( overlayHotkeys.manual_adjustment?.includes('Mouse') ) {
-            uIOhook.on( 'mousedown', e => {
+            globalInput.on( 'mousedown', e => {
     
                 if ( !matchUiohookMouseEventButton( e, overlayHotkeys.manual_adjustment ) )
                     return;
@@ -309,15 +359,23 @@ export class OverlayController {
         }
         else if ( overlayHotkeys.manual_adjustment ) {
             // View overlay and clear
-            globalShortcut.register( overlayHotkeys.manual_adjustment, this.toggleMovable );
-            this.globalShortcutAccelerators.push( overlayHotkeys.manual_adjustment );
+            globalHotkeys.register({
+                owner: 'overlay',
+                name: 'manual_adjustment',
+                accelerator: overlayHotkeys.manual_adjustment,
+                description: 'Toggle manual overlay adjustment',
+                handler: () => this.toggleMovable()
+            });
         }
 
-        uIOhook.on( 'mousemove', async ( e ) => {
+        // On Wayland the cursor position comes from KWin (when available), in screen coordinates.
+        // Without it, the overlay only gets the real events while it takes mouse input.
+        globalInput.on( 'mousemove', async ( e ) => {
 
             if ( 
                 this.clickThroughMode === 'disabled' ||
-                process.platform === 'win32'
+                process.platform === 'win32' ||
+                !globalInput.providesPointerPosition
             ) return;
 
             const { x, y } = this.getMousePosition(e);
@@ -332,7 +390,7 @@ export class OverlayController {
             this.overlayWindow.webContents.sendInputEvent(mouseEvent);
         });
 
-        uIOhook.on( 'wheel', async ( e ) => {
+        globalInput.on( 'wheel', async ( e ) => {
 
             if ( this.clickThroughMode !== 'enabled' ) return;
 
@@ -351,11 +409,14 @@ export class OverlayController {
             this.overlayWindow.webContents.sendInputEvent(mouseEvent);
         });
 
-        uIOhook.on( 'click', async ( e ) => {
+        globalInput.on( 'click', async ( e ) => {
 
             if (
                 this.clickThroughMode === 'disabled' ||
-                !this.alwaysForwardMouseClicks
+                !this.alwaysForwardMouseClicks ||
+                // Global input coordinates don't match the overlay's on XWayland (scaling), and
+                // the overlay receives the clicks itself while it takes mouse input
+                isWaylandDisplay
             ) return;
 
             const { x, y } = this.getMousePosition(e);
@@ -396,12 +457,7 @@ export class OverlayController {
     }
 
     private unregisterGlobalShortcuts() {
-
-        this.globalShortcutAccelerators.forEach( accelerator => {
-            globalShortcut.unregister( accelerator );
-        });
-
-        this.globalShortcutAccelerators = [];
+        globalHotkeys.unregisterOwner('overlay');
     }
 
     async remoteControlRouter( command: string ): Promise< boolean > {
@@ -497,10 +553,18 @@ export class OverlayController {
                             this.overlayWindow.moveAbove( this.activeCaptureSource.id );
                     }
 
+                    const displayResults = typeof options?.displayResults !== 'undefined' ? options.displayResults : true;
+
+                    // Wayland: the mouse can't be tracked outside the overlay, so the results can only be
+                    // hovered while the overlay takes mouse input. Clicking outside a result box gives it back
+                    // (renderer/OcrOverlay), and an already visible overlay doesn't trigger the "show" handler.
+                    if ( isWaylandDisplay && displayResults && this.clickThroughMode !== 'enabled' )
+                        this.toggleClickThrough( false );
+
                     ipcMain.send(
                         this.overlayWindow,
                         'user_command:toggle_results',
-                        typeof options?.displayResults !== 'undefined' ? options.displayResults : true
+                        displayResults
                     );
 
                     return;
@@ -538,6 +602,8 @@ export class OverlayController {
                 if ( isWaylandDisplay )
                     this.toggleClickThrough( false );
 
+                this.applyWaylandAlwaysOnTop();
+
                 if ( this.overlayAlwaysOnTop ) return;
 
                 this.overlayWindow.setAlwaysOnTop( false, level );
@@ -559,12 +625,16 @@ export class OverlayController {
         this.showWindowOnCopy = settingsPresetJson.overlay.behavior.show_window_on_copy;
         this.alwaysForwardMouseClicks = Boolean( settingsPresetJson.overlay.behavior.always_forward_mouse_clicks );
         this.showWindowWithoutFocus = Boolean( settingsPresetJson.overlay.behavior.show_window_without_focus );
+        if ( isWaylandDisplay && !isNativeWayland && this.showWindowWithoutFocus !== this.overlayIsUnmanaged )
+            console.log('[overlay] "Show overlay without stealing focus" takes full effect after restarting YomiNinja');
         this.hideResultsOnBlur = Boolean( settingsPresetJson.overlay.behavior.hide_results_on_blur );
 
         if ( typeof settingsPresetJson.overlay.behavior.automatic_adjustment !== 'undefined' )
             this.automaticOverlayBounds = Boolean( settingsPresetJson.overlay.behavior.automatic_adjustment );
 
         this.overlayWindow?.setAlwaysOnTop( this.overlayAlwaysOnTop, "normal" );
+        this.applyWaylandAlwaysOnTop();
+        this.keepAboveFullscreenWindows( this.overlayAlwaysOnTop );
         this.overlayWindow.setIgnoreMouseEvents( this.clickThroughMode !== 'disabled', {
             forward: true,
         });
@@ -732,7 +802,12 @@ export class OverlayController {
             };
         }
         
-        if ( captureSourceDisplay ) {
+        if ( captureSourceDisplay && isFullscreen && !this.overlayCanBeFullscreen ) {
+            // The screenshot size is in physical pixels; the display bounds are what the window needs
+            this._setOverlayBounds( { ...captureSourceDisplay.bounds } );
+        }
+
+        else if ( captureSourceDisplay ) {
 
             if ( isMacOS ) {
                 this.overlayWindow.setVisibleOnAllWorkspaces(
@@ -945,6 +1020,49 @@ export class OverlayController {
         });
     }
 
+    // Electron's always-on-top isn't available to native Wayland clients; the compositor sets it
+    private applyWaylandAlwaysOnTop() {
+        if ( !isNativeWayland || !this.overlayWindow ) return;
+        windowManager.setWindowAlwaysOnTop(
+            getBrowserWindowHandle( this.overlayWindow ),
+            this.overlayAlwaysOnTop
+        );
+    }
+
+    // Without the window manager's fullscreen state, the overlay is sized to the display itself
+    private get overlayCanBeFullscreen(): boolean {
+        return !this.overlayIsUnmanaged && !this.aboveFullscreenApplied;
+    }
+
+    // KDE Plasma (XWayland): "always on top" alone loses against a focused fullscreen game
+    private keepAboveFullscreenWindows( value: boolean ) {
+
+        if (
+            !isWaylandDisplay ||
+            isNativeWayland ||
+            this.overlayIsUnmanaged || // Already above everything
+            detectCompositor() !== 'kde' ||
+            !this.overlayWindow ||
+            this.aboveFullscreenApplied === value
+        )
+            return;
+
+        this.aboveFullscreenApplied = value;
+
+        setX11WindowAboveFullscreen(
+            getBrowserWindowHandle( this.overlayWindow ),
+            value,
+            () => {
+                if ( this.overlayWindow.isDestroyed() ) return;
+                // KWin re-evaluates the window's layer when its keep-above state changes
+                this.overlayWindow.setAlwaysOnTop( false );
+                this.overlayWindow.setAlwaysOnTop( this.overlayAlwaysOnTop, 'normal' );
+            }
+        ).then( success => {
+            if ( !success ) this.aboveFullscreenApplied = undefined;
+        });
+    }
+
     toggleClickThrough( value: boolean ) {
 
         if ( isWaylandDisplay && value ) {
@@ -961,8 +1079,14 @@ export class OverlayController {
     private _setOverlayBounds( bounds: Partial<Electron.Rectangle> ) {
         console.log("\nsetOverlayBounds\n");
 
+        // Native Wayland clients can't position their windows, so the compositor does it
+        // (KWin, Hyprland, Sway; elsewhere only resizing works). Through XWayland, Electron's
+        // default, setBounds works, which matters with multiple monitors.
+        if ( isNativeWayland )
+            windowManager.setWindowBounds( getBrowserWindowHandle( this.overlayWindow ), bounds );
+
         if (
-            isWaylandDisplay &&
+            isNativeWayland &&
             bounds.width !== undefined &&
             bounds.height !== undefined
         ) {

@@ -21,6 +21,17 @@ export class ScreenCapturerService {
     obs: any;
     obsConnected: boolean = false;
 
+    // Set by the capturer page once its media stream is running
+    private streamReady: boolean = false;
+
+    isReady(): boolean {
+        return Boolean( this.screenCapturerWindow && this.streamReady );
+    }
+
+    setStreamReady( ready: boolean ) {
+        this.streamReady = ready;
+    }
+
     async createCapturer(
         input: {
             captureSource: CaptureSource,
@@ -54,6 +65,8 @@ export class ScreenCapturerService {
         
         if ( this.screenCapturerWindow )
             await this.destroyScreenCapturer();
+
+        this.streamReady = false;
             
         this.screenCapturerWindow = new BrowserWindow({
             width: 1100,
@@ -112,6 +125,7 @@ export class ScreenCapturerService {
         
         this.screenCapturerWindow.destroy();
         this.screenCapturerWindow = undefined;
+        this.streamReady = false;
     }
 
     setIntervalBetweenFrames( ms: number ) {

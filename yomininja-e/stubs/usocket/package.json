@@ -1,0 +1,7 @@
+{
+  "name": "usocket",
+  "version": "0.3.0",
+  "description": "Empty stand-in for dbus-next's optional native socket module. YomiNinja connects to D-Bus through Node's net module, so the native module (and its node-gyp toolchain) isn't needed.",
+  "main": "index.js",
+  "license": "GPL-3.0"
+}

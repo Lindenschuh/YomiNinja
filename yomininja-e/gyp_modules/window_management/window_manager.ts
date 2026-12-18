@@ -3,8 +3,8 @@ import { WindowManagerLinuxX11 } from './linux/window_manager_linux_x11';
 import { WindowManagerWin32 } from './win32/window_manager_win32';
 import { WindowManagerLinuxXDoTool } from './linux/window_manager_linux_xdotool';
 import { WindowManagerMacOS } from './macos/window_manager_macos';
-import { isWaylandDisplay } from '../../electron-src/util/environment.util';
-import { screen } from 'electron';
+import { WindowManagerLinuxWayland } from './linux/window_manager_linux_wayland';
+import { isWaylandSession } from '../../electron-src/util/environment.util';
 
 type Size = {
     width: number;
@@ -42,6 +42,7 @@ export interface WindowManagerNativeInterface {
     searchWindowByTitle( title: string ): WindowProperties[] | Promise< WindowProperties[] >;
     getTaskBarProps(): TaskbarProperties;
     setWindowBounds?: ( handle: number, bounds: Partial<Rectangle> ) => void;
+    setWindowAlwaysOnTop?: ( handle: number, alwaysOnTop: boolean ) => void;
     getCursorPosition: () => Position | Promise< Position >;
 };
 
@@ -54,6 +55,9 @@ export class WindowManager {
 
         if ( os.platform() === 'win32' )
             this.windowManager = new WindowManagerWin32();
+
+        else if ( os.platform() === 'linux' && isWaylandSession )
+            this.windowManager = new WindowManagerLinuxWayland();
 
         else if ( os.platform() === 'linux' )
             this.windowManager = new WindowManagerLinuxXDoTool();
@@ -102,10 +106,12 @@ export class WindowManager {
             return this.windowManager.setWindowBounds( handle, bounds );
     }
 
-    async getCursorPosition() {
-        if ( isWaylandDisplay )
-            return screen.getCursorScreenPoint();
+    /** Only implemented where the toolkit can't do it itself (native Wayland). */
+    setWindowAlwaysOnTop( handle: number, alwaysOnTop: boolean ): void {
+        this.windowManager.setWindowAlwaysOnTop?.( handle, alwaysOnTop );
+    }
 
+    async getCursorPosition() {
         return await this.windowManager.getCursorPosition();
     }
 }

@@ -66,7 +66,25 @@ export default function OcrOverlay() {
   const overlayBehavior: OverlayBehavior = activeSettingsPreset?.overlay?.behavior;
 
   let [ showDragArea, setShowDragArea ] = useState(false);
+  // Wayland: whether the main process follows the cursor everywhere (KWin), like on X11
+  const [ pointerTracking, setPointerTracking ] = useState(false);
   const isElectron = isElectronBrowser();
+
+  useEffect( () => {
+    if ( !isElectron ) return;
+
+    ipcRenderer.invoke( 'overlay:get_pointer_tracking' )
+      .then( ( value: boolean ) => setPointerTracking( Boolean( value ) ) )
+      .catch( () => {} );
+
+    ipcRenderer.on( 'overlay:pointer_tracking', ( event, value: boolean ) => {
+      setPointerTracking( Boolean( value ) );
+    });
+
+    return () => {
+      ipcRenderer.removeAllListeners( 'overlay:pointer_tracking' );
+    };
+  }, [] );
 
   useEffect( () => {
 
@@ -122,13 +140,16 @@ export default function OcrOverlay() {
 
   useEffect( () => {
     
-    if ( isElectron && systemInfo?.windowSystem !== 'Wayland' )
+    const isWayland = systemInfo?.windowSystem === 'Wayland';
+
+    if ( isElectron && ( !isWayland || pointerTracking ) )
       document.addEventListener( 'mousemove', handleClickThrough );
 
-    else if ( isElectron && systemInfo?.windowSystem === 'Wayland' )
+    // Without cursor tracking, clicking outside the results gives the mouse back to other windows
+    if ( isElectron && isWayland )
       document.addEventListener( 'click', handleClickThrough );
 
-    else
+    if ( !isElectron )
       document.addEventListener( 'click', handleBrowserClickThrough );
     
     if ( !window ) return;
@@ -141,10 +162,11 @@ export default function OcrOverlay() {
     return () => {
       document.removeEventListener( 'mousemove', handleClickThrough );
       document.removeEventListener( 'click', handleClickThrough );
+      document.removeEventListener( 'click', handleBrowserClickThrough );
       ipcRenderer.removeAllListeners( 'set_movable' );
     };
 
-  }, [systemInfo] );
+  }, [systemInfo, pointerTracking] );
 
   useEffect( () => {
     const observer = new MutationObserver( () => {

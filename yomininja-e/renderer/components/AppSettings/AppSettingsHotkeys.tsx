@@ -1,4 +1,5 @@
-import { Box, Container, Divider, FormControlLabel, FormGroup, Switch, Typography } from "@mui/material";
+import { Alert, Box, Button, Container, Divider, FormControlLabel, FormGroup, Switch, Typography } from "@mui/material";
+import { ipcRenderer } from "../../utils/ipc-renderer";
 import { SettingsContext } from "../../context/settings.provider";
 import { useContext, useEffect, useState } from "react";
 import HotkeyFields, { HotkeyCombination } from "./HotkeyFields";
@@ -35,6 +36,49 @@ export default function AppSettingsHotkeys() {
     const googleLensSettings = getOcrEngineSettings('GoogleLensOcrAdapter');
     const googleLensDefaultSettings = getOcrEngineSettings('GoogleLensOcrAdapter', true);
     
+    const isWayland = systemInfo?.windowSystem === 'Wayland';
+    const [ hotkeysBackend, setHotkeysBackend ] = useState< string >();
+
+    type InputAccessStatus = {
+        level: 'none' | 'mice' | 'mice_and_keyboards';
+        devices: {
+            mice: { total: number, readable: number };
+            keyboards: { total: number, readable: number };
+        };
+        canGrant?: boolean;
+        error?: string;
+    };
+    const [ inputAccess, setInputAccess ] = useState< InputAccessStatus >();
+    const [ inputAccessBusy, setInputAccessBusy ] = useState( false );
+    const [ inputAccessError, setInputAccessError ] = useState< string >();
+
+    useEffect( () => {
+        if ( !isWayland ) return;
+        ipcRenderer.invoke( 'hotkeys:get_backend' )
+            .then( setHotkeysBackend )
+            .catch( console.error );
+        ipcRenderer.invoke( 'input_access:get_status' )
+            .then( setInputAccess )
+            .catch( console.error );
+    }, [ isWayland ] );
+
+    async function setInputAccessLevel( level: InputAccessStatus['level'] ) {
+        setInputAccessBusy( true );
+        setInputAccessError( undefined );
+        try {
+            const result = await ipcRenderer.invoke( 'input_access:set_level', level );
+            if ( result?.error )
+                setInputAccessError( result.error );
+            else
+                setInputAccess( status => ({ ...status, ...result }) );
+        } finally {
+            setInputAccessBusy( false );
+        }
+    }
+
+    const miceReadable = Boolean( inputAccess?.devices.mice.readable );
+    const keyboardsReadable = Boolean( inputAccess?.devices.keyboards.readable );
+
     // const [ copyTextKeys, setCopyTextKeys ] = useState< HotkeyCombination >();
     
     
@@ -125,6 +169,72 @@ export default function AppSettingsHotkeys() {
             <Typography gutterBottom variant="h6" component="div" ml={0} mb={3}>
                 Overlay Hotkeys
             </Typography>
+
+            { isWayland &&
+                <Alert severity="info" sx={{ mb: 3 }}
+                    action={ hotkeysBackend === 'portal' &&
+                        <Button color="inherit" size="small"
+                            onClick={ () => ipcRenderer.invoke( 'hotkeys:open_system_settings' ) }
+                        >
+                            System settings
+                        </Button>
+                    }
+                >
+                    { hotkeysBackend === 'portal' ?
+                        'On Wayland, keyboard hotkeys are registered with your desktop, which asks you to confirm them. The key combinations can also be changed in the system shortcut settings.' :
+                        'Your desktop doesn\'t support global hotkeys for apps (GlobalShortcuts portal), so keyboard hotkeys only work while YomiNinja is focused. Bind "yomininja --ocr" (or the remote control commands below) to a key in your desktop settings instead.'
+                    }
+                </Alert>
+            }
+
+            { isWayland && inputAccess &&
+                <Alert severity={ miceReadable ? 'success' : 'warning' } sx={{ mb: 3 }}>
+                    <Typography variant="body2" mb={1}>
+                        { miceReadable ?
+                            `Mouse button hotkeys work in every window${ keyboardsReadable ? ', and so does "OCR on Print Screen"' : '' }.` :
+                            'Wayland only sends mouse buttons to the focused window, so mouse button hotkeys and "OCR on Print Screen" only work while YomiNinja is focused. YomiNinja can read them directly from the input devices once you allow it (requires the administrator password).'
+                        }
+                    </Typography>
+
+                    { !keyboardsReadable &&
+                        <Typography variant="body2" mb={1} sx={{ opacity: 0.8 }}>
+                            Mouse access only covers mouse buttons. "OCR on Print Screen" also needs keyboard access, which allows programs you run to read keystrokes while you are logged in.
+                        </Typography>
+                    }
+
+                    { inputAccessError &&
+                        <Typography variant="body2" color="error" mb={1}>
+                            { inputAccessError }
+                        </Typography>
+                    }
+
+                    { inputAccess.canGrant !== false &&
+                        <Box sx={{ display: 'flex', gap: 1, flexWrap: 'wrap' }}>
+                            { inputAccess.level === 'none' &&
+                                <Button size="small" variant="outlined" disabled={ inputAccessBusy }
+                                    onClick={ () => setInputAccessLevel('mice') }
+                                >
+                                    Allow mouse buttons
+                                </Button>
+                            }
+                            { inputAccess.level !== 'mice_and_keyboards' &&
+                                <Button size="small" variant="outlined" disabled={ inputAccessBusy }
+                                    onClick={ () => setInputAccessLevel('mice_and_keyboards') }
+                                >
+                                    Allow mouse buttons and Print Screen
+                                </Button>
+                            }
+                            { inputAccess.level !== 'none' &&
+                                <Button size="small" color="inherit" disabled={ inputAccessBusy }
+                                    onClick={ () => setInputAccessLevel('none') }
+                                >
+                                    Revoke access
+                                </Button>
+                            }
+                        </Box>
+                    }
+                </Alert>
+            }
 
             <div
                 style={{
