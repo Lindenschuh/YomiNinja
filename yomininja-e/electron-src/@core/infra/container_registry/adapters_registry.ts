@@ -120,5 +120,5 @@ export function get_JapaneseHelper(): JapaneseHelper {
 }
 
 export function get_AppGithubUrl(): string {
-    return 'https://github.com/matt-m-o/YomiNinja';
+    return 'https://github.com/Lindenschuh/YomiNinja'; // This fork: update checks and release links
 }
