@@ -35,7 +35,7 @@ If you are using the N or KN edition of Windows 10 or 11, please be aware that y
 [Download](https://github.com/matt-m-o/YomiNinja/releases) and install the latest YomiNinja release. <br>
 
 ### Linux
-YomiNinja currently offers support for distros using the X11 window system. Wayland is not supported due to its limitations with global shortcuts and window positioning.
+YomiNinja supports both X11 and Wayland sessions.
 1. Install [xdotool](https://github.com/jordansissel/xdotool?tab=readme-ov-file#installation).
 2. Download the YomiNinja package corresponding to your distribution.
 3. Install the package. For example, on Debian-based distributions:
@@ -43,6 +43,30 @@ YomiNinja currently offers support for distros using the X11 window system. Wayl
     ```commandline
     sudo dpkg -i yomininja-e_x.x.x_amd64.deb
     ```
+
+#### Wayland
+Wayland doesn't let applications grab keys or read the screen by themselves, so YomiNinja uses the [XDG desktop portals](https://flatpak.github.io/xdg-desktop-portal/) and your compositor's tools instead.
+
+- **Hotkeys** are registered through the GlobalShortcuts portal (KDE Plasma 5.27+, GNOME 48+, Hyprland). The first time, and whenever you change a hotkey, your desktop asks you to confirm it. You can change the key combinations later in your desktop's shortcut settings.
+- **Screenshots** of the monitor you are working on are taken with `spectacle` (KDE Plasma) or [`grim`](https://sr.ht/~emersion/grim/) (Hyprland, Sway, niri and other wlroots compositors). Other desktops (e.g. GNOME) use the Screenshot portal, which may ask for permission. Install the tool for your desktop if it's missing.
+- **Capture sources** selected in YomiNinja (a specific window or screen) use the screen share dialog once, then frames are taken from that stream without further prompts.
+- YomiNinja runs through XWayland by default, so the overlay can be positioned on any monitor and kept on top. When running as a native Wayland client (`--ozone-platform=wayland`), the overlay is positioned and kept on top through the compositor on KDE Plasma, Hyprland and Sway; on other desktops the compositor decides where it goes.
+- **Mouse button hotkeys and "OCR on Print Screen"**: Wayland only sends mouse buttons to the focused window, so YomiNinja reads them from the input devices directly. Allow it in Settings → Hotkeys (asks for the administrator password). This installs `/etc/udev/rules.d/70-yomininja-input.rules`, which gives the logged-in user access to mice, and optionally keyboards for Print Screen. Keyboard access lets programs you run read keystrokes, so only enable it if you need Print Screen. Use "Revoke access" or delete the file to undo it. Without it, these hotkeys only work while YomiNinja is focused. On Print Screen, a screenshot copied to the clipboard by your desktop is used if one appears; otherwise YomiNinja captures the active monitor itself.
+
+If your desktop doesn't provide the GlobalShortcuts portal (e.g. Sway), bind these commands to keys in your compositor's configuration. They are sent to the running YomiNinja instance:
+
+| Command | Action |
+| --- | --- |
+| `yomininja --ocr` | OCR with the selected engine |
+| `yomininja --ocr=google-lens` | OCR with a specific engine (`google-lens`, `cloud-vision`, `paddleocr`, `mangaocr`) |
+| `yomininja --toggle-overlay` | Toggle the OCR results |
+| `yomininja --show-overlay` / `--hide-overlay` | Show / hide the OCR results |
+| `yomininja --copy-text` | Copy the hovered text |
+| `yomininja --toggle-movable-overlay` | Toggle manual overlay adjustment |
+
+For example, in Sway: `bindsym Mod1+s exec yomininja --ocr`. Replace `yomininja` with the path of the installed executable or AppImage. The remote control API (Settings → Hotkeys) can be used the same way with `curl`.
+
+Troubleshooting: these environment variables turn individual Wayland integrations off: `YOMININJA_DISABLE_SHORTCUTS_PORTAL=1` (use Electron's shortcuts instead of the portal), `YOMININJA_DISABLE_EVDEV=1` (don't read input devices), `YOMININJA_DISABLE_KWIN_POINTER=1` (don't follow the cursor through KWin).
 ### macOS
 [Download](https://github.com/matt-m-o/YomiNinja/releases) and install the latest YomiNinja release. <br>
 

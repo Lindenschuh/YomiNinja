@@ -1,4 +1,4 @@
-import { BrowserWindow, IpcMainInvokeEvent, Tray, nativeImage, app, clipboard, globalShortcut, Menu, DisplayBalloonOptions, NativeImage, systemPreferences, Notification } from "electron";
+import { BrowserWindow, IpcMainInvokeEvent, Tray, nativeImage, app, clipboard, Menu, DisplayBalloonOptions, NativeImage, systemPreferences, Notification } from "electron";
 import { UiohookKey, uIOhook } from "uiohook-napi";
 import { CaptureSource, ExternalWindow } from "../ocr_recognition/common/types";
 import { TaskbarProperties } from "../../gyp_modules/window_management/window_manager";
@@ -36,6 +36,12 @@ import { mangaOcrAdapterName } from "../@core/infra/ocr/manga_ocr.adapter/manga_
 import { appleVisionAdapterName } from "../@core/infra/ocr/apple_vision.adapter/apple_vision_settings";
 import { cloudVisionOcrAdapterName } from "../@core/infra/ocr/cloud_vision_ocr.adapter/cloud_vision_ocr_settings";
 import url from "url";
+import { globalHotkeys } from "../common/global_hotkeys";
+import { globalInput } from "../common/global_input";
+import { getEvdevStatus } from "../util/wayland/evdev_input";
+import { getInstalledAccessLevel, InputAccessLevel, setInputAccessLevel } from "../util/wayland/input_permissions";
+import { commandExists } from "../util/wayland/commands";
+import { parseCommandLineCommand } from "../common/command_line";
 
 // let startupTimer: NodeJS.Timeout;
 
@@ -59,8 +65,6 @@ export class AppController {
 
     
     private taskbar: TaskbarProperties;
-
-    private globalShortcutAccelerators: string[] = [];
 
     private showOverlayWindowWithoutFocus: boolean = false;
 
@@ -234,7 +238,7 @@ export class AppController {
         
             const { restartOcrAdapter } = await settingsController.updateSettingsPreset( message );
         
-            uIOhook.removeAllListeners();
+            globalInput.removeInputListeners();
 
             this.applySettingsPreset( message );
             overlayController.applySettingsPreset( message );
@@ -312,6 +316,41 @@ export class AppController {
             }
         );
 
+        ipcMain.handle( 'hotkeys:get_backend', async (): Promise< string > => {
+            return globalHotkeys.activeBackend;
+        });
+
+        // Wayland: hotkeys are managed by the desktop through the GlobalShortcuts portal
+        ipcMain.handle( 'hotkeys:open_system_settings', async (): Promise< boolean > => {
+            return await globalHotkeys.openSystemShortcutSettings();
+        });
+
+        // Wayland: kernel level input access for mouse button hotkeys and Print Screen
+        ipcMain.handle( 'input_access:get_status', async () => {
+            return {
+                level: getInstalledAccessLevel(),
+                devices: getEvdevStatus(),
+                canGrant: commandExists('pkexec'),
+            };
+        });
+
+        ipcMain.handle( 'input_access:set_level', async ( _, level: InputAccessLevel ) => {
+            try {
+                await setInputAccessLevel( level );
+            } catch ( error: any ) {
+                return { error: error?.message || String( error ) };
+            }
+
+            // Open file descriptors stay valid after access is revoked, so readers are restarted
+            await sleep( 1000 );
+            globalInput.rescanDevices();
+
+            return {
+                level: getInstalledAccessLevel(),
+                devices: getEvdevStatus(),
+            };
+        });
+
         ipcMain.handle( 'app:editing_ocr_template',
             async ( event: IpcMainInvokeEvent, message: boolean ): Promise< void > => {
                 this.isEditingOcrTemplate = message;
@@ -358,7 +397,7 @@ export class AppController {
 
         // Selected OCR engine hotkey
         if ( overlayHotkeys.ocr?.includes('Mouse') ) {
-            uIOhook.on( 'mousedown', async ( e ) => {
+            globalInput.on( 'mousedown', async ( e ) => {
 
                 if ( !matchUiohookMouseEventButton( e, overlayHotkeys.ocr ) )
                     return;
@@ -367,8 +406,13 @@ export class AppController {
             });
         }
         else if ( overlayHotkeys.ocr ) {
-            globalShortcut.register( overlayHotkeys.ocr, this.handleOcrCommand );
-            this.globalShortcutAccelerators.push( overlayHotkeys.ocr );
+            globalHotkeys.register({
+                owner: 'app',
+                name: 'ocr',
+                accelerator: overlayHotkeys.ocr,
+                description: 'OCR (selected engine)',
+                handler: () => this.handleOcrCommand()
+            });
         }
         
         // OCR engine dedicated hotkeys
@@ -377,8 +421,12 @@ export class AppController {
             const { hotkey } = engineSettings;
             const engineName = engineSettings.ocr_adapter_name;
 
+            // Apple Vision is only available on macOS
+            if ( engineName === appleVisionAdapterName && !isMacOS )
+                return;
+
             if ( hotkey?.includes('Mouse') ) {
-                uIOhook.on( 'mousedown', async ( e ) => {
+                globalInput.on( 'mousedown', async ( e ) => {
     
                     if ( !matchUiohookMouseEventButton( e, hotkey ) )
                         return;
@@ -387,17 +435,22 @@ export class AppController {
                 });
             }
             else if ( hotkey ) {
-                globalShortcut.register(
-                    hotkey,
-                    () => this.handleOcrCommand({ engineName })
-                );
-                this.globalShortcutAccelerators.push( hotkey );
+                globalHotkeys.register({
+                    owner: 'app',
+                    name: `ocr_${engineName}`,
+                    accelerator: hotkey,
+                    description: `OCR with ${ocrEngineDisplayNames[ engineName ] || engineName}`,
+                    handler: () => this.handleOcrCommand({ engineName })
+                });
             }
 
         });
         
-        if ( overlayHotkeys.ocr_on_screen_shot ) {
-            uIOhook.on( 'keyup', async ( e ) => {
+        if ( overlayHotkeys.ocr_on_screen_shot && isWaylandDisplay ) {
+            this.registerWaylandPrintScreenHandler();
+        }
+        else if ( overlayHotkeys.ocr_on_screen_shot ) {
+            globalInput.on( 'keyup', async ( e ) => {
 
                 if ( e.keycode !== UiohookKey.PrintScreen ) return;
                 
@@ -448,12 +501,47 @@ export class AppController {
     }
 
     private unregisterGlobalShortcuts() {
+        globalHotkeys.unregisterOwner('app');
+    }
 
-        this.globalShortcutAccelerators.forEach( accelerator => {
-            globalShortcut.unregister( accelerator );
+    /**
+     * Wayland: Print Screen doesn't reliably put a screenshot in the clipboard (e.g. on KDE it
+     * opens Spectacle). If a new clipboard image shows up shortly after the key press it's used,
+     * otherwise YomiNinja captures the focused monitor itself.
+     */
+    private registerWaylandPrintScreenHandler() {
+
+        let clipboardSignatureBeforePress: string | undefined;
+
+        globalInput.on( 'keydown', ( e: any ) => {
+            if ( e.keycode !== UiohookKey.PrintScreen ) return;
+            clipboardSignatureBeforePress = getClipboardImageSignature();
         });
 
-        this.globalShortcutAccelerators = [];
+        globalInput.on( 'keyup', async ( e: any ) => {
+
+            if ( e.keycode !== UiohookKey.PrintScreen ) return;
+
+            const previousSignature = clipboardSignatureBeforePress;
+            clipboardSignatureBeforePress = undefined;
+
+            const deadline = Date.now() + 1500;
+
+            while ( Date.now() < deadline ) {
+
+                await sleep( 150 );
+
+                const signature = getClipboardImageSignature();
+
+                if ( signature && signature !== previousSignature ) {
+                    return this.handleOcrCommand({
+                        image: clipboard.readImage().toPNG()
+                    });
+                }
+            }
+
+            await this.handleOcrCommand();
+        });
     }
 
     async remoteControlRouter( url: url.UrlWithParsedQuery  ): Promise< boolean > {
@@ -472,6 +560,25 @@ export class AppController {
         const command = url.pathname?.split('/remote-control/')[1];
 
         if ( !command ) return false;
+
+        return this.runCommand( command );
+    }
+
+    /**
+     * Commands passed to a second instance, e.g. `yomininja --ocr`.
+     * Lets any Wayland compositor bind YomiNinja actions to its own shortcuts.
+     */
+    async handleCommandLine( argv: string[] ): Promise< boolean > {
+
+        const command = parseCommandLineCommand( argv );
+        if ( !command ) return false;
+
+        console.log(`Command line command: ${command}`);
+
+        return this.runCommand( command );
+    }
+
+    private async runCommand( command: string ): Promise< boolean > {
 
         if ( command === 'ocr' ) {
             await this.handleOcrCommand();
@@ -671,7 +778,20 @@ export class AppController {
             autoCrop
         });
 
-        if ( !image ) return;
+        if ( !image ) {
+            ipcMain.send( this.overlayWindow, 'ocr:processing_complete' );
+            return;
+        }
+
+        // Wayland: place the overlay on the monitor the compositor captured
+        if (
+            isWaylandDisplay &&
+            !input.image &&
+            !this.captureSourceWindow &&
+            this.appService.lastScreenshotDisplay
+        ) {
+            this.captureSourceDisplay = this.appService.lastScreenshotDisplay;
+        }
 
         let imageSize: Promise<Electron.Size> | undefined;
 
@@ -907,6 +1027,33 @@ export class AppController {
         return nativeImage.createFromPath( iconPath );
     }
 }
+
+/** Cheap fingerprint of the clipboard image, to detect when a new screenshot is copied. */
+function getClipboardImageSignature(): string | undefined {
+
+    const image = clipboard.readImage();
+    if ( image.isEmpty() ) return;
+
+    const { width, height } = image.getSize();
+    const bitmap = image.toBitmap();
+
+    // Sample the pixels instead of hashing megabytes on every check
+    let hash = 0;
+    const step = Math.max( 4, Math.floor( bitmap.length / 4096 ) );
+    for ( let i = 0; i < bitmap.length; i += step )
+        hash = ( hash * 31 + bitmap[i] ) | 0;
+
+    return `${width}x${height}:${hash}`;
+}
+
+// Shown in the desktop's shortcut settings on Wayland
+const ocrEngineDisplayNames: Record< string, string > = {
+    [ googleLensOcrAdapterName ]: 'Google Lens',
+    [ cloudVisionOcrAdapterName ]: 'Cloud Vision',
+    [ ppOcrAdapterName ]: 'PaddleOCR',
+    [ mangaOcrAdapterName ]: 'MangaOCR',
+    [ appleVisionAdapterName ]: 'Apple Vision',
+};
 
 export type OcrCommandInput = {
     image?: Buffer;

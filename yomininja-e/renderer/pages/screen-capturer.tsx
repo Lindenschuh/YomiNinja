@@ -257,6 +257,8 @@ function ScreenCapturerElement() {
         capturer.init({ mediaSourceId: activeCaptureSource.id })
             .then( async () => {
 
+                ipcRenderer.invoke( 'screen_capturer:stream_ready', true );
+
                 setPreview( VideoElement(capturer) );
 
                 ipcRenderer.on( 'screen_capturer:start_stream', () => {
@@ -290,6 +292,11 @@ function ScreenCapturerElement() {
 
                 const interval = await ipcRenderer.invoke( 'screen_capturer:get_interval');
                 capturer.setIntervalBetweenFrames( interval );
+            })
+            .catch( error => {
+                // e.g. the screen share dialog was cancelled on Wayland
+                console.error( error );
+                ipcRenderer.invoke( 'screen_capturer:stream_ready', false );
             });
 
         

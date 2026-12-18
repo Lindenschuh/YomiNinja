@@ -15,6 +15,10 @@ import { getLaunchConfig } from './@core/infra/app_initialization';
 import { pyOcrService } from './@core/infra/ocr/ocr_services/py_ocr_service/_temp_index';
 import { paddleOcrService } from './@core/infra/ocr/ocr_services/paddle_ocr_service/_temp_index';
 import { app, globalShortcut, Notification } from 'electron';
+import { globalHotkeys } from './common/global_hotkeys';
+import { globalInput } from './common/global_input';
+import { isNativeWayland, isWaylandSession } from './util/environment.util';
+import { parseCommandLineCommand } from './common/command_line';
 const isMacOS = process.platform === 'darwin';
 
 
@@ -27,6 +31,16 @@ if (!gotTheLock)
   app.quit();
 
 else {
+  let appReady = false;
+
+  // e.g. `yomininja --ocr`, bound to a desktop shortcut (useful on Wayland)
+  app.on('second-instance', ( _event, argv ) => {
+    if ( !appReady || !parseCommandLineCommand( argv ) ) return;
+
+    appController.handleCommandLine( argv )
+      .catch( console.error );
+  });
+
   app.on('ready', async () => {
 
     await postInstallSetup();
@@ -40,6 +54,7 @@ else {
   
     startUIOhook();
     await appController.init();
+    appReady = true;
   });
   
   // Quit the app once all windows are closed
@@ -49,6 +64,8 @@ else {
     paddleOcrService.killServiceProcess();
   
     globalShortcut.unregisterAll();
+    globalHotkeys.unregisterAll();
+    globalInput.stop();
   
     if ( process.platform !== 'darwin' ) {
       uIOhook.removeAllListeners();
@@ -69,11 +86,19 @@ function startUIOhook(){
   if ( isMacOS ) return;
 
   uIOhook.start();
+  globalInput.init();
 }
 
 function preInitialization() {
 
   app.commandLine.appendSwitch( 'disable-features', 'WebSQL' );
+
+  if ( isWaylandSession ) {
+    console.log(
+      `Wayland session detected (${process.env.XDG_CURRENT_DESKTOP || 'unknown desktop'}). ` +
+      `Electron runs ${ isNativeWayland ? 'as a native Wayland client' : 'through XWayland' }.`
+    );
+  }
 
   const launchConfig = getLaunchConfig();
 

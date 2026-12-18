@@ -7,6 +7,7 @@ import { screen } from 'electron';
 import sharp from "sharp";
 const isMacOs = process.platform === 'darwin';
 import { isLinux, isMacOS, isWaylandDisplay } from "../util/environment.util";
+import { captureFocusedDisplay } from "../util/wayland/wayland_compositor";
 
 
 export const entireScreenAutoCaptureSource: CaptureSource = {
@@ -20,6 +21,9 @@ export class AppService {
 
     getActiveSettingsPresetUseCase: GetActiveSettingsPresetUseCase;
     entireScreenCaptureSource: CaptureSource;
+
+    // Wayland: the display the last screenshot was taken from, as reported by the compositor
+    lastScreenshotDisplay: Electron.Display | undefined;
 
 
     constructor( input: {
@@ -182,6 +186,10 @@ export class AppService {
         const { window } = input;
         let { display } = input;
 
+        // On Wayland, desktopCapturer would show the screen share dialog on every call
+        if ( isWaylandDisplay && !window )
+            return this.takeWaylandScreenshot();
+
         let sourceTypes: ( 'window' | 'screen' )[] = [];          
 
         if ( display )
@@ -229,6 +237,24 @@ export class AppService {
         return source.thumbnail.toPNG();
     }
 
+
+    private async takeWaylandScreenshot(): Promise< Buffer | undefined > {
+
+        this.lastScreenshotDisplay = undefined;
+
+        const screenshot = await captureFocusedDisplay();
+
+        if ( !screenshot ) {
+            console.error('[wayland] Unable to take a screenshot. Select a capture source in YomiNinja, or install spectacle (KDE) or grim (wlroots compositors).');
+            return;
+        }
+
+        console.log(`[wayland] Screenshot taken with ${screenshot.method}`);
+
+        this.lastScreenshotDisplay = screenshot.display;
+
+        return screenshot.image;
+    }
 
     async cropWindowFromImage( window: ExternalWindow, image: Buffer ): Promise<Buffer> {
 
