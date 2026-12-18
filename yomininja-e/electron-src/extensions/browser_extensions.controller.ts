@@ -3,6 +3,7 @@ import { BrowserExtensionsService } from "./browser_extensions.service";
 import { InAppNotification } from "../common/types/in_app_notification";
 import { BrowserExtensionJson } from "../@core/domain/browser_extension/browser_extension";
 import { ipcMain } from "../common/ipc_main";
+import { BrowserYomitanSourceJson } from "./yomitan_import/types";
 
 
 
@@ -97,6 +98,56 @@ export class BrowserExtensionsController {
         ipcMain.handle( 'extensions:clear_extension_data', 
             async ( event: IpcMainInvokeEvent, extension: BrowserExtensionJson ): Promise< void > => {
                 return await this.browserExtensionsService.clearExtensionData( extension );
+            }
+        );
+
+        ipcMain.handle( 'extensions:get_browser_yomitan_sources',
+            async (): Promise< BrowserYomitanSourceJson[] > => {
+                return this.browserExtensionsService.getBrowserYomitanSources()
+                    .map( source => ({
+                        id: source.id,
+                        browserName: source.browserName,
+                        profileName: source.profileName,
+                        extensionVersion: source.extensionVersion,
+                        dictionaryDataBytes: source.dictionaryDataBytes,
+                    }));
+            }
+        );
+
+        ipcMain.handle( 'extensions:import_yomitan_from_browser',
+            async ( event: IpcMainInvokeEvent, sourceId: string ): Promise< { error?: string } > => {
+
+                const sendProgress = ( message: string ) => {
+                    console.log( `[yomitan import] ${message}` );
+                    ipcMain.send( this.mainWindow, 'extensions:yomitan_import_progress', message );
+                };
+
+                try {
+                    const result = await this.browserExtensionsService.importYomitanFromBrowser({
+                        sourceId,
+                        onProgress: sendProgress,
+                    });
+
+                    const notification: InAppNotification = {
+                        type: 'success',
+                        message: `Imported Yomitan ${result.extensionVersion} with its settings and dictionaries from ${result.browserName}`,
+                    };
+                    ipcMain.send( this.mainWindow, 'notifications:show', notification );
+
+                    return {};
+                }
+                catch ( error ) {
+                    console.error( '[yomitan import]', error );
+
+                    const message = error instanceof Error ? error.message : String( error );
+                    const notification: InAppNotification = {
+                        type: 'error',
+                        message: `Yomitan import failed: ${message}`,
+                    };
+                    ipcMain.send( this.mainWindow, 'notifications:show', notification );
+
+                    return { error: message };
+                }
             }
         );
 

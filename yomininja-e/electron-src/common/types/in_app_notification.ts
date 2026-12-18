@@ -1,6 +1,6 @@
 
 export type InAppNotification = {
-    type: 'info' | 'error';
+    type: 'info' | 'error' | 'success';
     message: string;
     autoHideDuration?: number;
 };

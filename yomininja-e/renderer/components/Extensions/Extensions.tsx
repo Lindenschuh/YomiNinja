@@ -10,6 +10,8 @@ import { BrowserExtensionJson } from "../../../electron-src/@core/domain/browser
 import ArrowDropDownIcon from '@mui/icons-material/ArrowDropDown';
 import { CustomAccordion } from "../common/CustomAccordion";
 import { ipcRenderer } from "../../utils/ipc-renderer";
+import YomitanBrowserImport from "./YomitanBrowserImport";
+import ImportExportRoundedIcon from '@mui/icons-material/ImportExportRounded';
 
 const SectionDivider = styled( Divider )({
     marginTop: '30px',
@@ -45,6 +47,7 @@ export default function Extensions() {
     const [ itemToUninstall, setItemToUninstall ] = useState< BrowserExtensionJson | null >();
 
     const [ openClearDataDialog, setOpenClearDataDialog ] = useState< boolean >( false );
+    const [ openBrowserImport, setOpenBrowserImport ] = useState< boolean >( false );
     const [ itemToClearData, setItemToClearData ] = useState< BrowserExtensionJson | null >();
 
     function handleUninstallConfirmation(  ) {
@@ -147,6 +150,11 @@ export default function Extensions() {
                 handleClose={ () => setOpenUninstallDialog( false ) }
             />
 
+            <YomitanBrowserImport
+                open={ openBrowserImport }
+                onClose={ () => setOpenBrowserImport( false ) }
+            />
+
             <CardContent>
                 <Container maxWidth='xl'>
 
@@ -156,14 +164,25 @@ export default function Extensions() {
                             <Typography gutterBottom variant="h6" component="div" margin={0} ml={0} mb={4}>
                                 Installed Chrome Extensions
                             </Typography>
-                            <Button 
-                                variant="outlined"
-                                onClick={ installExtension }
-                                startIcon={< AddRoundedIcon/> }
-                                sx={{ maxHeight: '42px' }}
-                            >
-                                Install (zip)
-                            </Button>
+                            <Box display='flex' gap={2}>
+                                <Button
+                                    variant="outlined"
+                                    onClick={ () => setOpenBrowserImport( true ) }
+                                    startIcon={< ImportExportRoundedIcon/> }
+                                    sx={{ maxHeight: '42px' }}
+                                    title="Copy Yomitan with its settings and dictionaries from your browser"
+                                >
+                                    Import Yomitan from browser
+                                </Button>
+                                <Button 
+                                    variant="outlined"
+                                    onClick={ installExtension }
+                                    startIcon={< AddRoundedIcon/> }
+                                    sx={{ maxHeight: '42px' }}
+                                >
+                                    Install (zip)
+                                </Button>
+                            </Box>
                         </Box>
                         
 
