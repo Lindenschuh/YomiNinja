@@ -1,6 +1,6 @@
 {
   "name": "yomininja-e",
-  "version": "0.9.3",
+  "version": "0.9.3-lindenschuh.1",
   "private": true,
   "type": "commonjs",
   "main": "main/electron-src/index.js",
