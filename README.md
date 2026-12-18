@@ -1,8 +1,8 @@
 # About this fork
 
-This fork is a Linux fokused veriation that should improve the usage with Wayland.  
-As a bonus it adds Meikiocr for a great option for local OCR in context of games.  
-It was created with the assist of Claude.   
+This fork is a Linux-focused variation that improves Wayland support.  
+As a bonus, it adds Meikiocr as a great option for local OCR in games.  
+It was created with the assistance of Claude.  
 
 ---------------------------------------------------------------------------------------
 # YomiNinja
