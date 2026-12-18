@@ -49,6 +49,10 @@ export class DictionariesController {
         this.registersIpcHandlers();        
     }
 
+    setOverlayWindow( overlayWindow: BrowserWindow ) {
+        this.overlayWindow = overlayWindow;
+    }
+
     private registersIpcHandlers() {
 
         ipcMain.handle( 'dictionaries:search', 

@@ -149,8 +149,11 @@ export class BrowserExtensionsService {
 
     addBrowserWindow = async ( window: BrowserWindow, selectWindow?: boolean ) => {
 
-        if ( !this.windows.has( window.id ) )
-            this.windows.set( window.id, window );
+        if ( !this.windows.has( window.id ) ) {
+            const windowId = window.id;
+            this.windows.set( windowId, window );
+            window.once( 'closed', () => this.windows.delete( windowId ) );
+        }
 
         this.extensionsApi.addTab( window.webContents, window );
 

@@ -50,6 +50,8 @@ export class OverlayController {
     // XWayland: created unfocusable (override-redirect), see createOverlayWindow
     private overlayIsUnmanaged: boolean = false;
 
+    private windowReplacedListeners: ( ( overlayWindow: BrowserWindow ) => void )[] = [];
+
     // KDE (XWayland): whether the overlay is typed as an on-screen display, see keepAboveFullscreenWindows
     private aboveFullscreenApplied: boolean | undefined;
 
@@ -74,12 +76,7 @@ export class OverlayController {
         const settingsJson = (await this.overlayService.getActiveSettingsPreset())
             ?.toJson()
 
-        // Fixed at creation: Electron can't make an existing window unfocusable on Linux
-        this.overlayIsUnmanaged = (
-            isWaylandDisplay &&
-            !isNativeWayland &&
-            Boolean( settingsJson?.overlay.behavior.show_window_without_focus )
-        );
+        this.overlayIsUnmanaged = this.shouldBeUnmanaged( settingsJson );
             
         this.createOverlayWindow();
         this.registersIpcHandlers();
@@ -89,20 +86,16 @@ export class OverlayController {
             await this.applySettingsPreset( settingsJson );
         }
 
-        this.overlayWindow.on( 'show', ( ) => {
-            this.showOverlayWindow({ isElectronEvent: true });
-        });
-
         this.overlayService.initWebSocket();
         this.applyTitleBarHideWorkaround();
 
         return this.overlayWindow;
     }
 
-    private createOverlayWindow( alwaysOnTop?: boolean ) {
+    private createOverlayWindow( options?: { alwaysOnTop?: boolean, show?: boolean } ) {
 
-        if ( alwaysOnTop !== undefined )
-            this.overlayAlwaysOnTop = alwaysOnTop;
+        if ( options?.alwaysOnTop !== undefined )
+            this.overlayAlwaysOnTop = options.alwaysOnTop;
 
         const useFullscreenMode = !isMacOS && !isLinux;
 
@@ -125,7 +118,8 @@ export class OverlayController {
             },
             titleBarStyle: 'customButtonsOnHover',
             titleBarOverlay: false,
-            title: 'OCR Overlay - YomiNinja'
+            title: 'OCR Overlay - YomiNinja',
+            show: options?.show ?? true
         };
 
         if ( this.overlayIsUnmanaged ) {
@@ -145,7 +139,8 @@ export class OverlayController {
             }
         }
 
-        this.overlayWindow = new BrowserWindow( windowOptions );
+        const overlayWindow = new BrowserWindow( windowOptions );
+        this.overlayWindow = overlayWindow;
 
         if ( isMacOS )
             this.overlayWindow.setWindowButtonVisibility(false);
@@ -154,8 +149,13 @@ export class OverlayController {
             e.preventDefault();
         });
 
-        this.mainWindow?.on( 'closed', () => {
-            this.overlayWindow.destroy();
+        this.mainWindow?.once( 'closed', () => {
+            if ( !overlayWindow.isDestroyed() )
+                overlayWindow.destroy();
+        });
+
+        this.overlayWindow.on( 'show', ( ) => {
+            this.showOverlayWindow({ isElectronEvent: true });
         });
 
         this.overlayWindow.on( 'blur', () => {
@@ -625,8 +625,9 @@ export class OverlayController {
         this.showWindowOnCopy = settingsPresetJson.overlay.behavior.show_window_on_copy;
         this.alwaysForwardMouseClicks = Boolean( settingsPresetJson.overlay.behavior.always_forward_mouse_clicks );
         this.showWindowWithoutFocus = Boolean( settingsPresetJson.overlay.behavior.show_window_without_focus );
-        if ( isWaylandDisplay && !isNativeWayland && this.showWindowWithoutFocus !== this.overlayIsUnmanaged )
-            console.log('[overlay] "Show overlay without stealing focus" takes full effect after restarting YomiNinja');
+
+        if ( this.shouldBeUnmanaged( settingsPresetJson ) !== this.overlayIsUnmanaged )
+            this.replaceOverlayWindow();
         this.hideResultsOnBlur = Boolean( settingsPresetJson.overlay.behavior.hide_results_on_blur );
 
         if ( typeof settingsPresetJson.overlay.behavior.automatic_adjustment !== 'undefined' )
@@ -642,6 +643,48 @@ export class OverlayController {
         this.registerGlobalShortcuts( settingsPresetJson );
 
         ipcMain.send( this.overlayWindow, 'settings_preset:active_data', settingsPresetJson );
+    }
+
+    /**
+     * XWayland: whether the overlay must be created unfocusable (override-redirect).
+     * Electron can't make an existing window unfocusable on Linux, so this is fixed at creation.
+     */
+    private shouldBeUnmanaged( settingsPresetJson?: SettingsPresetJson ): boolean {
+        return (
+            isWaylandDisplay &&
+            !isNativeWayland &&
+            Boolean( settingsPresetJson?.overlay.behavior.show_window_without_focus )
+        );
+    }
+
+    /** Called with the new window whenever the overlay window is recreated */
+    onWindowReplaced( listener: ( overlayWindow: BrowserWindow ) => void ) {
+        this.windowReplacedListeners.push( listener );
+    }
+
+    /**
+     * Recreates the overlay window, to apply options that can only be set at creation.
+     * The page reloads and fetches its state again; the current OCR results are cleared.
+     */
+    private replaceOverlayWindow() {
+
+        const oldWindow = this.overlayWindow;
+        const wasVisible = oldWindow.isVisible();
+
+        this.overlayIsUnmanaged = !this.overlayIsUnmanaged;
+        this.aboveFullscreenApplied = undefined;
+        this.showResults = false;
+
+        this.createOverlayWindow({ show: false });
+
+        if ( wasVisible )
+            this.overlayWindow.showInactive();
+
+        this.windowReplacedListeners.forEach( listener => listener( this.overlayWindow ) );
+
+        oldWindow.destroy(); // Closing is prevented, see createOverlayWindow
+
+        console.log(`[overlay] Recreated ${ this.overlayIsUnmanaged ? 'without' : 'with' } focus`);
     }
 
     private toggleOverlayHotkeyHandler = () => {        
