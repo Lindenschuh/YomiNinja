@@ -1,3 +1,10 @@
+# About this fork
+
+This fork is a Linux fokused veriation that should improve the usage with Wayland.  
+As a bonus it adds Meikiocr for a great option for local OCR in context of games.  
+It was created with the assist of Claude.   
+
+---------------------------------------------------------------------------------------
 # YomiNinja
 
 YomiNinja is an application for extracting text from any type of visual content and is designed with language learners in mind.
