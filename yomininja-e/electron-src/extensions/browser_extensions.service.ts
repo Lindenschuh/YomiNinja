@@ -5,7 +5,11 @@ import { PopupView } from "electron-chrome-extensions/dist/browser/popup";
 import path, { join } from "path";
 import fsP from 'fs/promises';
 import sharp from 'sharp';
-import { USER_EXTENSIONS_DIR } from "../util/directories.util";
+import { USER_DATA_DIR, USER_EXTENSIONS_DIR } from "../util/directories.util";
+import fs from "fs";
+import { BrowserYomitanSource, findBrowserYomitanSources } from "./yomitan_import/browser_yomitan_sources";
+import { exportYomitanFromBrowser } from "./yomitan_import/browser_yomitan_exporter";
+import { importIntoYomitan, installYomitanExtension } from "./yomitan_import/yomitan_importer";
 import isDev from "electron-is-dev";
 import { BrowserExtensionManager } from "./browser_extension_manager/browser_extension_manager";
 import { BrowserExtension, BrowserExtensionJson } from "../@core/domain/browser_extension/browser_extension";
@@ -30,6 +34,8 @@ export class BrowserExtensionsService {
     getBrowserExtensionsUseCase: GetBrowserExtensionsUseCase;
 
     onExtensionButtonClick: () => void = () => {};
+
+    private yomitanImportRunning = false;
 
     constructor(
         input: {
@@ -387,6 +393,83 @@ export class BrowserExtensionsService {
         await this.loadExtensions();
 
         this.reloadWindows();
+    }
+
+    getBrowserYomitanSources = (): BrowserYomitanSource[] => {
+        return findBrowserYomitanSources();
+    }
+
+    // Replaces YomiNinja's Yomitan, its settings and dictionaries with a browser's Yomitan
+    importYomitanFromBrowser = async (
+        input: {
+            sourceId: string;
+            onProgress: ( message: string ) => void;
+        }
+    ): Promise< { browserName: string, extensionVersion: string, backupDir: string } > => {
+
+        if ( this.yomitanImportRunning )
+            throw new Error( 'An import is already running' );
+
+        const source = findBrowserYomitanSources()
+            .find( item => item.id === input.sourceId );
+
+        if ( !source )
+            throw new Error( 'Yomitan was not found in that browser profile anymore' );
+
+        this.yomitanImportRunning = true;
+
+        const timestamp = new Date().toISOString().replace( /[:.]/g, '-' );
+        const workDir = path.join( USER_DATA_DIR, 'yomitan_import_tmp' );
+        const backupDir = path.join( USER_DATA_DIR, 'extension_backups', `yomitan-${timestamp}` );
+
+        try {
+            fs.rmSync( workDir, { recursive: true, force: true } );
+            fs.mkdirSync( workDir, { recursive: true } );
+
+            const exported = await exportYomitanFromBrowser({
+                source,
+                workDir,
+                onProgress: input.onProgress,
+            });
+
+            input.onProgress( `Installing Yomitan ${source.extensionVersion}…` );
+
+            const { extensionPath } = installYomitanExtension({
+                sourceExtensionPath: source.extensionPath,
+                extensionsDir: USER_EXTENSIONS_DIR,
+                backupDir,
+            });
+
+            await this.browserExtensionManager.handleManifestJson( extensionPath );
+            await this.browserExtensionManager.applyWorkarounds( extensionPath );
+
+            await this.loadExtensions();
+
+            const extension = [ ...this.installedExtensions.values() ]
+                .find( item => path.resolve( item.path ) === path.resolve( extensionPath ) );
+
+            if ( !extension )
+                throw new Error( 'The imported Yomitan could not be loaded. The previous version is in ' + backupDir );
+
+            await importIntoYomitan({
+                extensionId: extension.id,
+                dictionaryFile: exported.dictionaryFile,
+                options: exported.options,
+                onProgress: input.onProgress,
+            });
+
+            this.reloadWindows();
+
+            return {
+                browserName: source.browserName,
+                extensionVersion: source.extensionVersion,
+                backupDir,
+            };
+        }
+        finally {
+            fs.rmSync( workDir, { recursive: true, force: true } );
+            this.yomitanImportRunning = false;
+        }
     }
 
     uninstallExtension = async ( extension: BrowserExtensionJson ) => {
