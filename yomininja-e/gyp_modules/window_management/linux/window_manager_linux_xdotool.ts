@@ -133,9 +133,13 @@ export class WindowManagerLinuxXDoTool implements WindowManagerNativeInterface {
 
             exec( command, ( error, stdout, stderr ) => {
 
+                // xdotool exits with 1 when no window matches
+                if ( error?.code === 1 && !stdout.trim() && !stderr.trim() )
+                    return resolve( [] );
+
                 if ( error ) {
                     console.error(`Error executing xdotool: ${stderr}`);
-                    reject( [] );
+                    return reject( [] );
                 }
                 
                 const outputLines = stdout.trim().split('\n');
