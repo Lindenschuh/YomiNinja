@@ -17,7 +17,7 @@ const commandLineFlags: Record< string, string > = {
 };
 
 // Same engine names as the remote control API ( /remote-control/ocr/<engine> )
-const commandLineEngines = [ 'google-lens', 'cloud-vision', 'paddleocr', 'mangaocr', 'apple-vision' ];
+const commandLineEngines = [ 'google-lens', 'cloud-vision', 'paddleocr', 'mangaocr', 'meikiocr', 'apple-vision' ];
 
 export function parseCommandLineCommand( argv: string[] ): string | undefined {
 

@@ -1057,6 +1057,7 @@ const ocrEngineDisplayNames: Record< string, string > = {
     [ cloudVisionOcrAdapterName ]: 'Cloud Vision',
     [ ppOcrAdapterName ]: 'PaddleOCR',
     [ mangaOcrAdapterName ]: 'MangaOCR',
+    [ meikiOcrAdapterName ]: 'MeikiOCR',
     [ appleVisionAdapterName ]: 'Apple Vision',
 };
 

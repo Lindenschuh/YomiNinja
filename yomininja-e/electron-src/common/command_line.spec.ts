@@ -11,6 +11,7 @@ describe('parseCommandLineCommand', () => {
     it('supports a specific OCR engine', () => {
         expect( parseCommandLineCommand([ 'yomininja', '--ocr=google-lens' ]) ).toBe('ocr/google-lens');
         expect( parseCommandLineCommand([ 'yomininja', '--ocr=mangaocr' ]) ).toBe('ocr/mangaocr');
+        expect( parseCommandLineCommand([ 'yomininja', '--ocr=meikiocr' ]) ).toBe('ocr/meikiocr');
     });
 
     it('falls back to the selected engine for unknown engines', () => {

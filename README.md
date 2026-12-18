@@ -58,7 +58,7 @@ If your desktop doesn't provide the GlobalShortcuts portal (e.g. Sway), bind the
 | Command | Action |
 | --- | --- |
 | `yomininja --ocr` | OCR with the selected engine |
-| `yomininja --ocr=google-lens` | OCR with a specific engine (`google-lens`, `cloud-vision`, `paddleocr`, `mangaocr`) |
+| `yomininja --ocr=google-lens` | OCR with a specific engine (`google-lens`, `cloud-vision`, `paddleocr`, `mangaocr`, `meikiocr`) |
 | `yomininja --toggle-overlay` | Toggle the OCR results |
 | `yomininja --show-overlay` / `--hide-overlay` | Show / hide the OCR results |
 | `yomininja --copy-text` | Copy the hovered text |
