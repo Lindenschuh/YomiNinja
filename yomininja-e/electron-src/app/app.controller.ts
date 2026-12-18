@@ -225,7 +225,6 @@ export class AppController {
             }
         );
 
-        this.destroyTemporaryTrayIcon();
         this.createTrayIcon();
 
         if (
@@ -924,7 +923,10 @@ export class AppController {
 
     createTrayIcon() {
 
-        this.tray = this.createBaseTrayIcon();
+        // Reuse the loading icon. On Linux (StatusNotifierItem), an icon created right after
+        // another one was destroyed can fail to register, leaving a dead icon next to the new one.
+        this.tray = this.takeTemporaryTrayIcon() || this.createBaseTrayIcon();
+        this.tray.setToolTip( app.name );
 
         this.tray.on( 'click', () => this.toggleMainWindow( true ) );
 
@@ -998,16 +1000,15 @@ export class AppController {
     }
 
 
-    destroyTemporaryTrayIcon() {
+    private takeTemporaryTrayIcon(): Tray | undefined {
 
-        if (
-            !this.temporaryTray ||
-            this.temporaryTray.isDestroyed()
-        )
+        const tray = this.temporaryTray;
+        this.temporaryTray = undefined;
+
+        if ( !tray || tray.isDestroyed() )
             return;
 
-        this.temporaryTray.destroy();
-        this.temporaryTray = undefined;
+        return tray;
     }
 
     displayBalloon( options: Partial<DisplayBalloonOptions> ) {
